@@ -1,0 +1,77 @@
+---
+# create_ec2.yml — Launch a test EC2 instance using Ansible + boto3
+# Usage: ansible-playbook create_ec2.yml
+
+- name: Create EC2 test instance
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/aws_vars.yml
+
+  tasks:
+
+    - name: Get latest Amazon Linux 2023 AMI
+      amazon.aws.ec2_ami_info:
+        region: "{{ aws_region }}"
+        owners: amazon
+        filters:
+          name: "al2023-ami-*-x86_64"
+          virtualization-type: hvm
+          state: available
+      register: ami_result
+
+    - name: Set AMI ID fact (most recent)
+      ansible.builtin.set_fact:
+        ami_id: "{{ (ami_result.images | sort(attribute='creation_date') | last).image_id }}"
+
+    - name: Display AMI being used
+      ansible.builtin.debug:
+        msg: "Using AMI: {{ ami_id }}"
+
+    - name: Create security group
+      amazon.aws.ec2_security_group:
+        name: ansible-test-sg
+        description: "Allow SSH - Ansible test"
+        region: "{{ aws_region }}"
+        rules:
+          - proto: tcp
+            ports: [22]
+            cidr_ip: "{{ my_ip_cidr }}"
+        rules_egress:
+          - proto: all
+            cidr_ip: "0.0.0.0/0"
+        tags:
+          Name: ansible-test-sg
+          ManagedBy: Ansible
+      register: sg_result
+
+    - name: Launch EC2 instance
+      amazon.aws.ec2_instance:
+        name: ansible-test-instance
+        region: "{{ aws_region }}"
+        instance_type: "{{ instance_type }}"
+        image_id: "{{ ami_id }}"
+        key_name: "{{ key_pair_name if key_pair_name != '' else omit }}"
+        security_groups: [ansible-test-sg]
+        wait: true
+        tags:
+          Name: ansible-test-instance
+          Environment: test
+          ManagedBy: Ansible
+        state: running
+      register: ec2_result
+
+    - name: Display instance details
+      ansible.builtin.debug:
+        msg:
+          - "Instance ID  : {{ ec2_result.instances[0].instance_id }}"
+          - "Public IP    : {{ ec2_result.instances[0].public_ip_address | default('N/A') }}"
+          - "State        : {{ ec2_result.instances[0].state.name }}"
+
+    - name: Save instance ID to file (for deletion step)
+      ansible.builtin.copy:
+        content: "{{ ec2_result.instances[0].instance_id }}"
+        dest: /tmp/ansible_test_instance_id
+        mode: '0600'

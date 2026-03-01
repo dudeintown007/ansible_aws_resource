@@ -1,0 +1,6 @@
+# Secrets and generated files
+vars/aws_vars.yml
+*.pem
+*.retry
+/tmp/
+.ansible/

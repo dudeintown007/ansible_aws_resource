@@ -1,0 +1,60 @@
+---
+# delete_ec2.yml — Terminate the test EC2 instance and clean up the security group
+# Usage: ansible-playbook delete_ec2.yml
+
+- name: Delete EC2 test instance
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/aws_vars.yml
+
+  tasks:
+
+    - name: Load instance ID from file
+      ansible.builtin.slurp:
+        src: /tmp/ansible_test_instance_id
+      register: instance_id_file
+      ignore_errors: true
+
+    - name: Set instance ID fact
+      ansible.builtin.set_fact:
+        target_instance_id: "{{ instance_id_file.content | b64decode | trim }}"
+      when: instance_id_file is succeeded
+
+    - name: Terminate EC2 instance
+      amazon.aws.ec2_instance:
+        region: "{{ aws_region }}"
+        instance_ids: ["{{ target_instance_id }}"]
+        state: terminated
+        wait: true
+      when: target_instance_id is defined
+      register: terminate_result
+
+    - name: Display termination result
+      ansible.builtin.debug:
+        msg: "Instance {{ target_instance_id }} termination state: {{ terminate_result.instances[0].state.name }}"
+      when: terminate_result is defined and terminate_result.instances is defined
+
+    - name: Wait for instance to fully terminate before removing SG
+      ansible.builtin.pause:
+        seconds: 15
+      when: target_instance_id is defined
+
+    - name: Delete security group
+      amazon.aws.ec2_security_group:
+        name: ansible-test-sg
+        region: "{{ aws_region }}"
+        state: absent
+      register: sg_delete
+
+    - name: Confirm security group deleted
+      ansible.builtin.debug:
+        msg: "Security group 'ansible-test-sg' deleted successfully."
+      when: sg_delete is succeeded
+
+    - name: Clean up instance ID file
+      ansible.builtin.file:
+        path: /tmp/ansible_test_instance_id
+        state: absent
